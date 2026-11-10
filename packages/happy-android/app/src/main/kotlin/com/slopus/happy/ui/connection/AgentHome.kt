@@ -194,6 +194,8 @@ class AgentHomeActions(
     val messaging: com.slopus.happy.ui.messaging.MessagingRowActions? = null,
     /** Discards a draft task (archives it): its held row's Discard draft. */
     val onDiscardDraft: ((taskId: String) -> Unit)? = null,
+    /** Opens a new chat in a project or worktree ([AgentFeedRow.Folder]) from its row; null: those rows open nothing. */
+    val onComposeIn: ((AgentFeedRow.Folder) -> Unit)? = null,
 )
 
 /** A Material icon button around one of the app's glyphs, at Material's 24. */
@@ -453,6 +455,7 @@ fun AgentHomeScreen(
                             onOpenSurface = actions.onOpenSurface,
                             onHold = preview?.let { { row, source -> chatPreview.open(row, source) } },
                             pins = pins,
+                            onComposeIn = actions.onComposeIn,
                             // The list starts under the glass bar and scrolls on beneath it.
                             contentPadding = PaddingValues(top = top),
                             // The notice is the list's first row (iOS ba0d7da0e): it comes and goes as a row does, the rows it
@@ -787,6 +790,8 @@ fun AgentHome(
     onOpenPerson: (userId: String) -> Unit = {},
     /** Where home's Channels and Direct messages go, on a server with Happy Messaging. */
     messaging: com.slopus.happy.ui.messaging.MessagingHomeNavigation? = null,
+    /** Opens a new session in a project or worktree, from its row. */
+    onComposeIn: (AgentFeedRow.Folder) -> Unit = {},
 ) {
     val agents by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     val connection = agents.firstOrNull { it.id == id } ?: return
@@ -814,7 +819,7 @@ fun AgentHome(
         )
         return
     }
-    SignedInAgentHome(graph, id, agents, onOpenConversation, onCompose, onSettings, onSettingsRow, onComposeWithPicture, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, onSignIn, onOpenPlugins, onOpenPipelines, onOpenVaultItem, onOpenPerson, messaging)
+    SignedInAgentHome(graph, id, agents, onOpenConversation, onCompose, onSettings, onSettingsRow, onComposeWithPicture, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, onSignIn, onOpenPlugins, onOpenPipelines, onOpenVaultItem, onOpenPerson, messaging, onComposeIn)
 }
 
 /**
@@ -919,6 +924,7 @@ private fun SignedInAgentHome(
     onOpenVaultItem: (surfaceId: String, itemId: String, folder: Boolean, name: String) -> Unit,
     onOpenPerson: (userId: String) -> Unit,
     messagingNavigation: com.slopus.happy.ui.messaging.MessagingHomeNavigation?,
+    onComposeIn: (AgentFeedRow.Folder) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val session = remember(id) { graph.agentSessions.session(id) } ?: return
@@ -947,10 +953,12 @@ private fun SignedInAgentHome(
     val connect = com.slopus.happy.ui.home.rememberConnectAction()
     val push = servesPush(graph, id)
     val (messaging, messagingNotice) = com.slopus.happy.ui.messaging.rememberMessagingRowActions(session, permissions, messagingNavigation)
-    val actions = remember(messaging, graph, session, push, onOpenConversation, onCompose, onComposeWithPicture, onSettings, onSettingsRow, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, add, connect, switchAccount, onSignIn, onOpenPlugins, onOpenPipelines, voice, onOpenVaultItem, onOpenPerson, canCompose, canAskChief, providerSignIn) {
+    val actions = remember(messaging, graph, session, push, onOpenConversation, onCompose, onComposeWithPicture, onSettings, onSettingsRow, onOpenArtifacts, onOpenSurface, onOpenArtifact, onOpenFeed, add, connect, switchAccount, onSignIn, onOpenPlugins, onOpenPipelines, voice, onOpenVaultItem, onOpenPerson, canCompose, canAskChief, providerSignIn, onComposeIn) {
         AgentHomeActions(
             onOpenConversation = onOpenConversation,
             onCompose = onCompose,
+            // A project's session is new work too: whoever may start work may start one in a project.
+            onComposeIn = onComposeIn.takeIf { canCompose && !session.client.cloud },
             onComposeWithPicture = onComposeWithPicture,
             onSettings = onSettings,
             onSettingsRow = onSettingsRow,
