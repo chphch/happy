@@ -48,7 +48,7 @@ class AgentSearchTest {
             is AgentFeedRow.Feed -> "Activity"
             is AgentFeedRow.Channel -> "#${row.name}"
             is AgentFeedRow.DirectMessage -> row.people.joinToString(", ") { it.name }.ifBlank { null }
-            is AgentFeedRow.MessagingAdd, is AgentFeedRow.Section, is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading -> null
+            is AgentFeedRow.MessagingAdd, is AgentFeedRow.Section, is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading, AgentFeedRow.NewProject -> null
         }
     }
 
