@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** One row of an agent connection's home. [key] is stable for the row's whole life. */
@@ -145,6 +146,8 @@ sealed interface AgentFeedRow {
         val pinGroupId: String? = null,
         /** A draft task (`draft: true`): the person's alone, its agent unstarted, until its first message. */
         val draft: Boolean = false,
+        /** What archiving this row archives on the computer; null where the person may not archive it from home. */
+        val archive: ArchiveTarget? = null,
     ) : AgentFeedRow {
         override val key get() = "agent-$agentId"
 
@@ -172,6 +175,17 @@ val AgentFeedRow.homePage: Boolean
         this == AgentFeedRow.Pipelines
 
 enum class ConversationKind { Bot, Task, Project, Subtask }
+
+/**
+ * What a home row's archive asks the computer to archive
+ * ([AgentSession.archive]): a task (`task`, its task ID) or one conversation
+ * (`agent`, its agent ID: a project's chat or a subtask). Desktop archives
+ * the same ones from a conversation's tab: a task only where the person may
+ * (`canArchive`), its subtasks likewise, a bot's subtasks always, and never
+ * a bot itself.
+ */
+@Immutable
+data class ArchiveTarget(val kind: String, val id: String)
 
 /** What a project's folder wears (API.md "Projects", `avatar`). */
 @Immutable
@@ -293,6 +307,9 @@ data class AgentFeed(
                 seed: String? = null, happy: Boolean = false, taskId: String? = null, pinGroupId: String? = null, draft: Boolean = false,
                 /** A bot muted on the desktop: listed, its subtasks too, without activity or unread (iOS SidebarRows' `muted`). */
                 muted: Boolean = false,
+                archive: ArchiveTarget? = null,
+                /** Its subtasks may be archived: a bot's always, a task's where the task may be. */
+                subtasksArchivable: Boolean = false,
             ): Boolean {
                 if (agentId in removed) return false
                 val agent = catalog.agents[agentId] ?: return false
@@ -323,12 +340,14 @@ data class AgentFeed(
                     taskId = taskId,
                     pinGroupId = pinGroupId,
                     draft = draft,
+                    archive = archive,
                 )
                 var delegating = false
                 if (nesting < 2) {
                     for (child in (agent["subtasks"] as? JsonArray).orEmpty()) {
                         val childId = (child as? JsonObject)?.string("id") ?: continue
-                        if (agentRows(childId, null, ConversationKind.Subtask, depth + 1, parentId = agentId, nesting = nesting + 1, muted = muted)) delegating = true
+                        val childArchive = ArchiveTarget("agent", childId).takeIf { subtasksArchivable }
+                        if (agentRows(childId, null, ConversationKind.Subtask, depth + 1, parentId = agentId, nesting = nesting + 1, muted = muted, archive = childArchive, subtasksArchivable = subtasksArchivable)) delegating = true
                     }
                 }
                 val row = rows[at] as AgentFeedRow.Conversation
@@ -380,6 +399,7 @@ data class AgentFeed(
                 agentRows(
                     agentId, intents.titles[id] ?: bot.string("name"), ConversationKind.Bot, 0, picture, avatar?.string("thumbhash"), seed = id, happy = happy,
                     muted = DesktopSettings.botMuted(catalog.settingValues, id),
+                    subtasksArchivable = true,
                 )
             }
 
@@ -396,6 +416,8 @@ data class AgentFeed(
                 val agentId = (task["agent"] as? JsonObject)?.string("id") ?: return
                 val id = task.string("id")
                 if (id != null && id in removed) return
+                // Desktop's `canArchive`: absent on a computer that doesn't say, where the task is the person's own.
+                val archivable = (task["canArchive"] as? JsonPrimitive)?.booleanOrNull != false
                 // In a team a task wears its author's face (iOS a2597f4d6): the person's own from the profile,
                 // another member's as read, else that member's placeholder.
                 val author = task.string("ownerUserId")?.takeIf { catalog.userId != null }
@@ -409,6 +431,8 @@ data class AgentFeed(
                     picture = author?.takeIf { photo != null }?.let(TeamUser::photoPath), thumbhash = photo, seed = author ?: id ?: agentId,
                     taskId = id, pinGroupId = pinGroupId,
                     draft = (task["draft"] as? JsonPrimitive)?.content == "true",
+                    archive = id?.takeIf { archivable }?.let { ArchiveTarget("task", it) },
+                    subtasksArchivable = archivable,
                 )
             }
             // Each group a card under its title, which stays while collapsed and the card has nothing else.
@@ -435,7 +459,7 @@ data class AgentFeed(
                             val agentId = (embedded as? JsonObject)?.string("id") ?: return@forEach
                             // A workspace-bound subtask shows under the work that made it.
                             if (catalog.agents[agentId]?.get("subtask")?.toString() == "true") return@forEach
-                            agentRows(agentId, null, ConversationKind.Project, depth)
+                            agentRows(agentId, null, ConversationKind.Project, depth, archive = ArchiveTarget("agent", agentId), subtasksArchivable = true)
                         }
                     }
                     series(project, 1)
