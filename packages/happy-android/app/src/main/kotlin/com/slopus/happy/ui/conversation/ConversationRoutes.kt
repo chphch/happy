@@ -323,6 +323,7 @@ internal fun AgentSession.makeConversation(
     record = { event -> Analytics.record(event, com.slopus.happy.analytics.AnalyticsAccounts.of(this)) },
     grouped = toolCallsGrouped,
     partials = { client.messagePartials },
+    restore = ::restore,
 )
 
 /** Which settings pages this connection has ([com.slopus.happy.ui.connection.SettingsLinks]): a link to any other reads as its words. */
@@ -544,6 +545,11 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
     val self by remember(session) { session.catalog.map { it.userId }.distinctUntilChanged() }.collectAsStateWithLifecycle(session.catalog.value.userId)
     // Pipelines uninstalled for the account: a run's card is only read, opening nothing.
     val pipelinesOff by session.pipelinesTurnedOff.collectAsStateWithLifecycle()
+    // A project's archived chat, as home's archive lists it ([com.slopus.happy.agent.AgentFeed.archived]), takes a
+    // message like any other: the message brings it back first ([Conversation]'s `restore`, [AgentSession.restore]).
+    val resumable by remember(session, conversation.agentId) {
+        session.feed.map { feed -> feed.archived.any { it.agentId == conversation.agentId } }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(false)
     // A command's artwork is read and kept as the agent's other pictures are.
     ProvideLinks(links) { androidx.compose.runtime.CompositionLocalProvider(com.slopus.happy.ui.connection.LocalAgentPictures provides session.pictures) { com.slopus.happy.ui.references.ProvideBusyLinks(references, session.references) {
         ConversationScreen(
@@ -555,6 +561,7 @@ private fun ConversationEntry(graph: AppGraph, nav: NavHostController, route: Co
             viewers = { ViewersSlot(session, ViewerTarget.agent(conversation.agentId)) },
             people = people,
             self = self,
+            resumable = resumable,
             link = link,
             usage = usage,
             onRefreshUsage = session.usage::refresh,

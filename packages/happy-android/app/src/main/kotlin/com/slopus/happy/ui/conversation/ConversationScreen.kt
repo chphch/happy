@@ -141,6 +141,8 @@ object ConversationScreenTags {
     const val EMPTY = "conversation.empty"
     const val ERROR = "conversation.error"
     const val READ_ONLY = "conversation.readOnly"
+    /** An archived project chat's line over its composer: a message brings it back. */
+    const val ARCHIVED = "conversation.archived"
     const val OLDER = "conversation.older"
     const val OLDER_FAILED = "conversation.older.failed"
     const val OLDER_RETRY = "conversation.older.retry"
@@ -230,7 +232,9 @@ class ConversationScreenActions(
  * compose, then a three-dot menu for permissions and chat details), the transcript newest at
  * the bottom, and the dock above the keyboard and navigation bar: the open
  * question ([ConversationQuestionCard]), then [ConversationComposer]. A
- * subagent or archived chat has a line saying so instead. Past the oldest
+ * subagent or archived chat has a line saying so instead, except an archived
+ * chat that is [resumable]: it keeps its composer, under a line in bodySmall,
+ * textSecondary, centred, saying a message brings it back. Past the oldest
  * row a 32 slot: a spinner while a page loads; after a failed page
  * "Couldn't load earlier messages." and a Retry text button, and nothing
  * asks again until Retry. Away from the newest message, [ConversationJump]
@@ -264,6 +268,8 @@ fun ConversationScreen(
     /** The team, in name order, whom an `@` in the composer can mention; [self], the reader, is never offered. */
     people: List<com.slopus.happy.agent.TeamUser> = emptyList(),
     self: String? = null,
+    /** An archived chat a message brings back (the conversation restores it first): a project's own, as home's archive lists it. */
+    resumable: Boolean = false,
 ) {
     RecomposeProbe.mark(ConversationScreenTags.PROBE_SCREEN)
     val colors = HappyTheme.colors
@@ -591,7 +597,9 @@ fun ConversationScreen(
                                 maxHeight = minOf(ConversationQuestionSpec.maxHeight, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp / 2),
                             )
                         }
-                        if (state.canSend && roleCanSend) {
+                        // A project's archived chat takes a message like any other: the message brings it back first.
+                        val sendsBack = state.created && state.agent?.archivedAt != null && roleCanSend && resumable
+                        if ((state.canSend || sendsBack) && roleCanSend) {
                             // Over the transcript, in the pill's width and 8 above it (the composer's own margin under it).
                             Box(
                                 Modifier
@@ -605,7 +613,7 @@ fun ConversationScreen(
                                 com.slopus.happy.ui.autocomplete.ComposerSuggestions(autocomplete, backdrop = glass)
                             }
                         }
-                        if ((state.created && !state.canSend) || !roleCanSend) {
+                        if ((state.created && !state.canSend && !sendsBack) || !roleCanSend) {
                             Text(
                                 stringResource(
                                     when {
@@ -620,6 +628,17 @@ fun ConversationScreen(
                                 modifier = Modifier.contentMaxWidth(LocalWindowLayout.current).padding(16.dp).testTag(ConversationScreenTags.READ_ONLY),
                             )
                         } else {
+                            if (sendsBack) {
+                                Text(
+                                    stringResource(R.string.conversation_archived_send),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.contentMaxWidth(LocalWindowLayout.current)
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .testTag(ConversationScreenTags.ARCHIVED),
+                                )
+                            }
                             ConversationComposer(
                                 state = state,
                                 text = text,
