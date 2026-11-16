@@ -212,8 +212,11 @@ class AgentHomeActions(
     val messaging: com.slopus.happy.ui.messaging.MessagingRowActions? = null,
     /** Discards a draft task (archives it): its held row's Discard draft. */
     val onDiscardDraft: ((taskId: String) -> Unit)? = null,
-    /** Opens a new chat in a project or worktree ([AgentFeedRow.Folder]) from its row; null: those rows open nothing. */
-    val onComposeIn: ((AgentFeedRow.Folder) -> Unit)? = null,
+    /**
+     * Opens a new chat in a project or worktree ([AgentFeedRow.Folder]) from its row, or with
+     * `newWorkspace` in a new workspace of that project, from the row's Workspace button; null: those rows open nothing.
+     */
+    val onComposeIn: ((AgentFeedRow.Folder, newWorkspace: Boolean) -> Unit)? = null,
     /**
      * Adds a project from what New project was given
      * ([com.slopus.happy.agent.AgentSession.addProject]): null once the agent
@@ -910,8 +913,8 @@ fun AgentHome(
     onOpenPerson: (userId: String) -> Unit = {},
     /** Where home's Channels and Direct messages go, on a server with Happy Messaging. */
     messaging: com.slopus.happy.ui.messaging.MessagingHomeNavigation? = null,
-    /** Opens a new session in a project or worktree, from its row. */
-    onComposeIn: (AgentFeedRow.Folder) -> Unit = {},
+    /** Opens a new session in a project or worktree, from its row; with `newWorkspace`, in a new workspace of that project. */
+    onComposeIn: (AgentFeedRow.Folder, newWorkspace: Boolean) -> Unit = { _, _ -> },
 ) {
     val agents by graph.agentConnections.accounts.collectAsStateWithLifecycle()
     val connection = agents.firstOrNull { it.id == id } ?: return
@@ -1044,7 +1047,7 @@ private fun SignedInAgentHome(
     onOpenVaultItem: (surfaceId: String, itemId: String, folder: Boolean, name: String) -> Unit,
     onOpenPerson: (userId: String) -> Unit,
     messagingNavigation: com.slopus.happy.ui.messaging.MessagingHomeNavigation?,
-    onComposeIn: (AgentFeedRow.Folder) -> Unit,
+    onComposeIn: (AgentFeedRow.Folder, newWorkspace: Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val session = remember(id) { graph.agentSessions.session(id) } ?: return

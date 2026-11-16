@@ -117,4 +117,5 @@
     <string name="conversation_speed_default">По умолчанию</string>
     <string name="conversation_speed_fast">Быстро</string>
     <string name="conversation_new_work_folder_note">Сессия начнётся в этой папке.</string>
+    <string name="conversation_new_work_workspace_note">При отправке из этого проекта создаётся новое рабочее пространство — отдельная ветка Git. Первый чат даст ему имя.</string>
 </resources>

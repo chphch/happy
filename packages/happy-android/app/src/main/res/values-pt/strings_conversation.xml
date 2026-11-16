@@ -117,4 +117,5 @@
     <string name="conversation_speed_default">Padrão</string>
     <string name="conversation_speed_fast">Rápida</string>
     <string name="conversation_new_work_folder_note">A sessão começa nesta pasta.</string>
+    <string name="conversation_new_work_workspace_note">Ao enviar, é criado um novo espaço de trabalho a partir deste projeto, com seu próprio branch do Git. O primeiro chat dá o nome.</string>
 </resources>
