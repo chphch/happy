@@ -108,10 +108,13 @@ import com.slopus.happy.viewers.ViewerTarget
     val attach: Boolean = false,
     /**
      * New work is a session of this project or worktree ([WorkFolder]),
-     * named [workspaceName] as home lists it, instead of a task or bot.
+     * named [workspaceName] as home lists it, instead of a task or bot;
+     * with [newWorkspace], of a new workspace made under that project
+     * ([WorkFolder.newWorkspace]).
      */
     val workspaceId: String? = null,
     val workspaceName: String? = null,
+    val newWorkspace: Boolean = false,
 )
 
 /** The connection's Chief of Staff chat, found when opened, with [prefix] waiting in its composer. */
@@ -194,10 +197,11 @@ fun NavHostController.openChiefOfStaff(connectionId: String, prefix: String) {
 /**
  * A new, empty chat: pushed from home; from a chat it replaces that chat
  * (animated by the NavHost's transition), so Back goes home. With a
- * [folder] it is a session of that project or worktree.
+ * [folder] it is a session of that project or worktree, or of a new
+ * workspace of that project.
  */
 fun NavHostController.composeConversation(connectionId: String, attach: Boolean = false, folder: WorkFolder? = null) {
-    val route = ConversationRoute(connectionId, attach = attach, workspaceId = folder?.workspaceId, workspaceName = folder?.name)
+    val route = ConversationRoute(connectionId, attach = attach, workspaceId = folder?.workspaceId, workspaceName = folder?.name, newWorkspace = folder?.newWorkspace == true)
     val current = currentBackStackEntry
     if (current?.destination?.hasRoute<ConversationRoute>() == true) {
         navigate(route) {
@@ -370,11 +374,11 @@ internal class ConversationHolder(
     init {
         // A new chat that is not this entry's own yet takes the work left unsent, if any. A project's session
         // neither takes it nor leaves its own there: that is the next New task's.
-        val folder = route.workspaceId?.let { WorkFolder(it, route.workspaceName.orEmpty()) }
+        val folder = route.workspaceId?.let { WorkFolder(it, route.workspaceName.orEmpty(), route.newWorkspace) }
         val unsent = if (route.agentId == null && folder == null && saved.get<String>(TASK) == null) session.unsentWork?.also { session.unsentWork = null } else null
         task = if (route.agentId != null) null else NewTask(
             saved.get<String>(TASK) ?: (unsent?.task?.taskId ?: ConversationApi.clientId()).also { saved[TASK] = it },
-            saved.get<String>(WORKSPACE) ?: (unsent?.task?.workspaceId ?: ConversationApi.clientId()).also { saved[WORKSPACE] = it },
+            saved.createdWorkspaceId(route.workspaceId, unsent?.task?.workspaceId),
             saved.get<String>(AGENT) ?: (unsent?.task?.agentId ?: ConversationApi.clientId()).also { saved[AGENT] = it },
             saved.get<String>(MUTATION) ?: (unsent?.task?.mutationId ?: ConversationApi.clientId()).also { saved[MUTATION] = it },
         )
@@ -429,7 +433,6 @@ internal class ConversationHolder(
 
     private companion object {
         const val TASK = "taskId"
-        const val WORKSPACE = "workspaceId"
         const val AGENT = "agentId"
         const val MUTATION = "mutationId"
         const val CREATED = "created"
@@ -437,6 +440,15 @@ internal class ConversationHolder(
         const val NAME = "name"
     }
 }
+
+/**
+ * New work's workspace id, kept separately from the route's parent `workspaceId`.
+ * Older entries kept it under that key too: retain a generated id, never the
+ * parent's id that Navigation put there before the holder was made.
+ */
+internal fun SavedStateHandle.createdWorkspaceId(parentId: String?, unsentId: String?): String =
+    (get<String>("createdWorkspaceId") ?: get<String>("workspaceId")?.takeUnless { it == parentId }
+        ?: unsentId ?: ConversationApi.clientId()).also { this["createdWorkspaceId"] = it }
 
 /**
  * A route's prefill the first time this back stack entry asks for it, and
