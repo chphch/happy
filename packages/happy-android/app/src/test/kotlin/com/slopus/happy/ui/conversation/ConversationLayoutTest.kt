@@ -412,6 +412,37 @@ class ConversationLayoutTest {
         rule.node(ConversationComposerTags.COMPOSER).assertDoesNotExist()
     }
 
+    @Test fun `an archived project chat keeps its composer under a line saying a message brings it back, and sends`() {
+        val sent = ArrayList<String>()
+        rule.setHappyContent {
+            ConversationScreen(
+                ConversationState(created = true, loaded = true, rows = history, agent = agent.copy(archivedAt = 1_755_500_000_000)),
+                ConversationScreenActions(onSend = { words, _ -> sent += words; true }),
+                resumable = true,
+            )
+        }
+        rule.onNodeWithText("This conversation is archived. Sending a message brings it back.").assertIsDisplayed()
+        rule.node(ConversationScreenTags.READ_ONLY).assertDoesNotExist()
+        val line = rule.node(ConversationScreenTags.ARCHIVED).bounds
+        val composer = rule.node(ConversationComposerTags.COMPOSER).bounds
+        // Over the composer, centred on it.
+        assertTrue(line.bottom <= composer.top)
+        assertDp("centred over the composer", (composer.left + composer.right) / 2, (line.left + line.right) / 2)
+        shot("archived-sends-back")
+        rule.node(ConversationComposerTags.INPUT).performTextInput("Pick this up again")
+        rule.node(ConversationComposerTags.PRIMARY).performClick()
+        assertEquals(listOf("Pick this up again"), sent)
+    }
+
+    @Test fun `an archived chat a message can't bring back has only the line`() {
+        // Not in home's archive (a subtask, a bot's or a task's chat): read-only, as before.
+        show(ConversationState(created = true, loaded = true, rows = history, agent = agent.copy(archivedAt = 1_755_500_000_000)))
+        rule.onNodeWithText("This conversation is archived.").assertIsDisplayed()
+        rule.node(ConversationScreenTags.READ_ONLY).assertIsDisplayed()
+        rule.node(ConversationScreenTags.ARCHIVED).assertDoesNotExist()
+        rule.node(ConversationComposerTags.COMPOSER).assertDoesNotExist()
+    }
+
     @Test fun `a role that only reads gets a line saying so in the composer's place, in a new chat too`() {
         rule.setHappyContent { ConversationScreen(ConversationState(created = true, loaded = true, rows = history, agent = agent), ConversationScreenActions(), roleCanSend = false) }
         rule.node(ConversationScreenTags.READ_ONLY).assertIsDisplayed()
