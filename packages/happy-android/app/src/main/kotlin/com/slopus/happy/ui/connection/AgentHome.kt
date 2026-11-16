@@ -178,6 +178,12 @@ class AgentHomeActions(
      * comes back if the computer refuses. Null offers no Archive.
      */
     val onArchive: (suspend (AgentFeedRow.Conversation) -> Unit)? = null,
+    /**
+     * Brings an archived chat back to its project
+     * ([com.slopus.happy.agent.AgentSession.unarchive]): it leaves the
+     * archive at once and comes back if the computer refuses. Null offers no Unarchive.
+     */
+    val onUnarchive: (suspend (AgentFeedRow.Archived) -> Unit)? = null,
     /** Signs a team server in again, once its sign-in expired (edge SSO). */
     val onSignIn: () -> Unit = {},
     /** Opens new work with "+"'s sheet up, for its first message's picture. */
@@ -292,6 +298,9 @@ fun AgentHomeScreen(
     search: (suspend (String) -> SearchAnswer?)? = null,
     /** The team members read so far ([com.slopus.happy.agent.TeamDirectory]), whose pictures search's People wear. */
     people: Map<String, TeamUser> = emptyMap(),
+    /** The projects' archive is open under its toggle; kept per connection by [AgentHome]. */
+    archiveShown: Boolean = false,
+    onArchiveShown: (Boolean) -> Unit = {},
 ) {
     val colors = HappyTheme.colors
     val reduceMotion = rememberReduceMotion()
@@ -326,7 +335,7 @@ fun AgentHomeScreen(
     }
 
     val addsProjects = actions.onAddProject != null
-    val items = remember(shownFeed, addsProjects) { agentHomeItems(shownFeed, newProject = addsProjects) }
+    val items = remember(shownFeed, addsProjects, archiveShown) { agentHomeItems(shownFeed, newProject = addsProjects, archiveShown = archiveShown) }
     // New work takes the screen, so the search gives it back first (iOS); everything else leaves it for coming back.
     val compose = {
         closeSearch()
@@ -376,8 +385,8 @@ fun AgentHomeScreen(
                 is AgentFeedRow.Channel -> "#${row.name}"
                 is AgentFeedRow.DirectMessage -> row.people.joinToString(", ") { it.name }.ifBlank { null }
                 is AgentFeedRow.MessagingAdd, is AgentFeedRow.Section, is AgentFeedRow.PinGroupHeader, AgentFeedRow.RecentHeading -> null
-                // Home's own row, never in the feed search reads.
-                AgentFeedRow.NewProject -> null
+                // Home's own row, never in the feed search reads; search leaves the archive out.
+                AgentFeedRow.NewProject, is AgentFeedRow.Archived -> null
             }
         }
         // Only the answer to what is typed now joins in; an earlier query's would bring in what no longer answers.
@@ -393,8 +402,8 @@ fun AgentHomeScreen(
         // other than the network keeps it away (a pairing to redo, an update, a sign-in), which says so.
         !feed.loaded && !status.needsAction -> HomePhase.Loading
         !feed.loaded -> HomePhase.Unavailable
-        // Fixed places alone are no home yet: the first chat is.
-        shownFeed.rows.all { it is AgentFeedRow.Section || it.homePage } -> HomePhase.Empty
+        // Fixed places alone are no home yet: the first chat is, or an archive to open (as the Happy CLI home).
+        shownFeed.archived.isEmpty() && shownFeed.rows.all { it is AgentFeedRow.Section || it.homePage } -> HomePhase.Empty
         else -> HomePhase.List
     }
     val chatPreview = remember { ChatPreview() }
@@ -412,6 +421,9 @@ fun AgentHomeScreen(
         val archiving = archive?.takeIf { row.archive != null && !discards }
             ?.let { run -> HoldAction(archiveTitle, Ionicon.ArchiveOutline, destructive = true) { run(row) } }
         pins?.taskActions(row).orEmpty() + listOfNotNull(archiving)
+    }
+    val unarchive: ((AgentFeedRow.Archived) -> Unit)? = remember(actions.onUnarchive, scope) {
+        actions.onUnarchive?.let { run -> { row: AgentFeedRow.Archived -> scope.launch { run(row) }; Unit } }
     }
     val previewBlur = with(LocalDensity.current) { MessageLiftSpec.blur.toPx() }
     Box(Modifier.fillMaxSize()) {
@@ -496,6 +508,8 @@ fun AgentHomeScreen(
                             onComposeIn = actions.onComposeIn,
                             onNewProject = { newProject = "" },
                             onArchive = archive,
+                            onArchiveShown = onArchiveShown,
+                            onUnarchive = unarchive,
                             // The list starts under the glass bar and scrolls on beneath it.
                             contentPadding = PaddingValues(top = top),
                             // The notice is the list's first row (iOS ba0d7da0e): it comes and goes as a row does, the rows it
@@ -1081,6 +1095,8 @@ private fun SignedInAgentHome(
             onOpenFeed = onOpenFeed,
             // Whoever may start work may archive it, as on desktop; a viewer's home has no Archive.
             onArchive = if (canCompose) { row -> row.archive?.let { session.archive(it.kind, it.id) } } else null,
+            // And bring it back, as desktop's Chats menu does.
+            onUnarchive = if (canCompose) { row -> session.unarchive(row.agentId) } else null,
             onSignIn = { graph.agentConnections.accounts.value.firstOrNull { it.id == id }?.server?.let(onSignIn) },
             onVoice = voice.takeIf { canCompose },
             onOpenVaultItem = onOpenVaultItem,
@@ -1096,6 +1112,8 @@ private fun SignedInAgentHome(
             onDiscardDraft = { taskId -> scope.launch { session.archive("task", taskId) } },
         )
     }
+    // Whether the archive is open stays with the connection, so it neither comes nor goes on its own.
+    var archiveShown by rememberSaveable(id) { mutableStateOf(false) }
     CompositionLocalProvider(LocalAgentPictures provides session.pictures) {
         AgentHomeScreen(
             name = agents.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.account_kind_agent),
@@ -1116,6 +1134,8 @@ private fun SignedInAgentHome(
             },
             search = remember(session) { { query -> session.search(query) } },
             people = people,
+            archiveShown = archiveShown,
+            onArchiveShown = { archiveShown = it },
         )
     }
 }
