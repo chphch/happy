@@ -484,8 +484,9 @@ private fun FollowUp(draft: String, actions: SideQuestionActions) {
 
 /**
  * A bare `/btw`'s one line over the composer, on this phone only and never
- * sent, as Claude Code answers it: "Usage: /btw <your question>". Spec:
- * bodySmall, textSecondary, centred, 16 in and 4 above and below.
+ * sent, as Claude Code answers it: "Usage: /btw <your question>". As the
+ * archived chat's line: bodySmall, textSecondary, centred, 16 in and 4
+ * above and below.
  */
 @Composable
 internal fun SideQuestionUsage(modifier: Modifier = Modifier) {
