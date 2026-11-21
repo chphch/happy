@@ -232,9 +232,12 @@ class ConversationScreenActions(
  * [SideQuestionPanel], over the top of the transcript under the bar, where
  * a model that answers none says so. A bare `/btw` only says how to use it,
  * in [SideQuestionUsage] over the composer, until the composer is edited
- * again. The "/" list offers `/btw` first, which a pick leaves as `/btw `
- * for its question, only where the model it is answered with answers side
- * questions ([SideQuestion.offered]): the agent's own mode
+ * again. Either is taken before [ConversationScreenActions.onSend], so in
+ * an archived chat a message brings back ([resumable]) a side question
+ * leaves it archived, as the agent answers it there. The "/" list offers
+ * `/btw` first, which a pick leaves as `/btw ` for its question, only where
+ * the model it is answered with answers side questions
+ * ([SideQuestion.offered]): the agent's own mode
  * ([ConversationState.agentMode]), or before its first message the
  * composer's. Where the computer serves none, `/btw` is what it would be
  * without them.
@@ -593,7 +596,8 @@ fun ConversationScreen(
                                 text = text,
                                 onTextChange = onComposerText,
                                 onSend = { words, attachments ->
-                                    // "/btw <question>" asks the side panel, and a bare "/btw" only says how: neither is ever a message.
+                                    // "/btw <question>" asks the side panel, and a bare "/btw" only says how: neither is ever a message,
+                                    // so neither takes the send's way that brings an archived chat back first.
                                     val side = actions.sideQuestions?.takeIf { attachments.isEmpty() && takesSideQuestions() }
                                     val asked = side?.let { SideQuestion.question(words) }
                                     if (side != null && asked != null) {
