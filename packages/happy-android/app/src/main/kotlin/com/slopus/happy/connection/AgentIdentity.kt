@@ -36,6 +36,8 @@ data class AgentInfo(
     val taskDrafts: Boolean = false,
     /** Health's `capabilities.pushRegistrations`; null when health wasn't read, and what is known stays. */
     val pushRegistrations: Boolean? = null,
+    /** Health's `capabilities.sideQuestions`: `…/side-questions` answers, for the models whose definitions say so. */
+    val sideQuestions: Boolean = false,
 )
 
 /** What `/v0/node/avatar` answered. The ETag, not the ThumbHash, says which bytes these are. */
@@ -61,7 +63,7 @@ object AgentIdentity {
     private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
 
     @Serializable private class Version(val protocol: Int, val daemon: String? = null)
-    @Serializable private class Capabilities(val webSocketTunnels: Boolean = false, val search: Boolean = false, val plugins: Boolean = false, val pipelines: Boolean = false, val features: Boolean = false, val providerSignIn: Boolean = false, val artifactImages: Boolean = false, val systemMonitorSurfaces: Boolean = false, val hostSystemMonitor: Boolean = false, val pushRegistrations: Boolean = false, val taskDrafts: Boolean = false)
+    @Serializable private class Capabilities(val webSocketTunnels: Boolean = false, val search: Boolean = false, val plugins: Boolean = false, val pipelines: Boolean = false, val features: Boolean = false, val providerSignIn: Boolean = false, val artifactImages: Boolean = false, val systemMonitorSurfaces: Boolean = false, val hostSystemMonitor: Boolean = false, val pushRegistrations: Boolean = false, val taskDrafts: Boolean = false, val sideQuestions: Boolean = false)
     @Serializable private class Health(val ready: Boolean, val version: Version, val capabilities: Capabilities? = null, val instanceId: String? = null)
     @Serializable private class Avatar(val thumbhash: String? = null)
     @Serializable private class Node(val name: String, val avatar: Avatar? = null)
@@ -117,6 +119,7 @@ object AgentIdentity {
             hostSystemMonitor = health.capabilities?.hostSystemMonitor == true,
             taskDrafts = health.capabilities?.taskDrafts == true,
             pushRegistrations = health.capabilities?.pushRegistrations == true,
+            sideQuestions = health.capabilities?.sideQuestions == true,
         )
     }
 
@@ -174,6 +177,7 @@ object AgentIdentity {
             hostSystemMonitor = state?.capabilities?.hostSystemMonitor == true,
             taskDrafts = state?.capabilities?.taskDrafts == true,
             pushRegistrations = state?.let { it.capabilities?.pushRegistrations == true },
+            sideQuestions = state?.capabilities?.sideQuestions == true,
         )
     }
 
