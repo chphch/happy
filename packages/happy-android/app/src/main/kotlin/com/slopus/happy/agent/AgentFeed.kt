@@ -406,9 +406,10 @@ data class AgentFeed(
                         val back = intents.restored.mapNotNull { restored ->
                             catalog.agents[restored]?.takeIf { it.string("workspaceId") == ownerId && listed.none { l -> l.string("id") == restored } }
                         }
+                        val restoredHere = back.fold(listed) { series, agent -> AgentCatalog.inOrder(series, agent) }
                         // A chat moved here stands where it was put until the computer has moved it.
-                        val ordered = intents.moves.filter { it.owner == ownerId }.fold(listed, ::moved)
-                        back.fold(ordered) { series, agent -> AgentCatalog.inOrder(series, agent) }.forEach { embedded ->
+                        val ordered = intents.moves.filter { it.owner == ownerId }.fold(restoredHere, ::moved)
+                        ordered.forEach { embedded ->
                             val agentId = embedded.string("id") ?: return@forEach
                             // A workspace-bound subtask shows under the work that made it.
                             if (catalog.agents[agentId]?.get("subtask")?.toString() == "true") return@forEach

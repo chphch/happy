@@ -59,10 +59,14 @@ data class Intent(
     /**
      * Whether this goes only after [older], still kept: a move after the
      * moves made before it in its list, each placed against the ones before
-     * it. [IntentOutbox] holds it back meanwhile, no failure counted.
+     * it, and after its chat's unarchive, as the computer moves no archived
+     * chat. [IntentOutbox] holds it back meanwhile, no failure counted.
      */
-    fun waitsFor(older: Intent): Boolean =
-        kind == REORDER && older.kind == REORDER && older.createdAt < createdAt && older.value["owner"] == value["owner"]
+    fun waitsFor(older: Intent): Boolean = kind == REORDER && older.createdAt < createdAt && when (older.kind) {
+        REORDER -> older.value["owner"] == value["owner"]
+        UNARCHIVE -> older.target == target
+        else -> false
+    }
 
     /** What [value] says it is about: `task`, `bot`, `agent` (a subtask) or `surface`. */
     val of: String? get() = (value["kind"] as? JsonPrimitive)?.contentOrNull
