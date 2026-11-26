@@ -64,8 +64,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -481,7 +483,12 @@ fun LazyListScope.agentHomeRows(
     onUnarchive: ((AgentFeedRow.Archived) -> Unit)? = null,
     /** A worktree workspace row's swipe asks to archive what its [AgentFeedRow.Folder.archive] names; null offers no swipe. */
     onArchiveWorkspace: ((AgentFeedRow.Folder) -> Unit)? = null,
+    /** The chat carried to another place in its list, where one is ([HomeChatDrag]); null carries none. */
+    drag: HomeChatDrag? = null,
+    /** A screen reader's Move up or Move down: the chat, after the chat named, or first; null offers neither. */
+    onMove: ((agentId: String, afterId: String?) -> Unit)? = null,
 ) {
+    val moves = if (onMove == null) emptyMap() else homeRowMoves(items)
     items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: (it as? AgentHomeItem.Header)?.row?.let { row -> row::class } ?: it::class }) { item ->
         val motion = if (reduceMotion) Modifier else Modifier.animateItem(
             fadeInSpec = tween(180),
@@ -509,13 +516,18 @@ fun LazyListScope.agentHomeRows(
             }
             // Drawn from what its line shows: a change to nothing on it composes nothing.
             is AgentHomeItem.Row -> AgentHomeCardRow(
-                item.drawn(), motion, selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
+                item.drawn(),
+                // Only the row in hand, or being set down, is drawn apart from its place.
+                if (drag?.holds(item.key) == true) motion.then(drag.row(item.key)) else motion,
+                selected != null && selected == item.row.panelKey(), AgentHomeTags.row(item.key),
                 onOpen, onOpenArtifacts, onOpenSurface, onHold, onOpenFeed, onOpenPlugins, onOpenPipelines, messaging,
                 onComposeIn = onComposeIn,
                 onNewProject = onNewProject,
                 onArchive = onArchive,
                 onUnarchive = onUnarchive,
                 onArchiveWorkspace = onArchiveWorkspace,
+                moves = (item.row as? AgentFeedRow.Conversation)?.let { moves[it.agentId] },
+                onMove = onMove,
             )
             is AgentHomeItem.ArchiveToggle -> ArchiveToggle(
                 hidden = !item.shown,
@@ -551,6 +563,9 @@ internal fun AgentHomeCardRow(
     onArchive: ((AgentFeedRow.Conversation) -> Unit)? = null,
     onUnarchive: ((AgentFeedRow.Archived) -> Unit)? = null,
     onArchiveWorkspace: ((AgentFeedRow.Folder) -> Unit)? = null,
+    /** Where a screen reader's Move up and Move down put this chat ([homeRowMoves]); null offers neither. */
+    moves: HomeRowMoves? = null,
+    onMove: ((agentId: String, afterId: String?) -> Unit)? = null,
 ) {
     // An archived chat's place is a line under its title.
     val detailed = item.row is AgentFeedRow.Archived
@@ -568,7 +583,7 @@ internal fun AgentHomeCardRow(
                 enabled = onArchive != null && row.archive != null,
                 onArchive = { onArchive?.invoke(row) },
                 modifier = Modifier.fillMaxSize(),
-            ) { ConversationRow(row, onOpen, onHold) }
+            ) { ConversationRow(row, onOpen, onHold, moves = moves?.takeIf { onMove != null }, onMove = onMove) }
             // Swiped left, a worktree's workspace uncovers Archive workspace, which asks before it archives (AgentHome).
             is AgentFeedRow.Folder -> if (row.archive == null) FolderRow(row, onComposeIn) else SwipeToArchive(
                 enabled = onArchiveWorkspace != null,
@@ -687,7 +702,14 @@ private fun titleStart(row: AgentFeedRow): Dp {
  * row opens it.
  */
 @Composable
-private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> Unit, onHold: ((AgentFeedRow.Conversation, Rect) -> Unit)? = null) {
+private fun ConversationRow(
+    row: AgentFeedRow.Conversation,
+    onOpen: (String) -> Unit,
+    onHold: ((AgentFeedRow.Conversation, Rect) -> Unit)? = null,
+    /** Where a screen reader's Move up and Move down put this chat ([homeRowMoves]); null offers neither. */
+    moves: HomeRowMoves? = null,
+    onMove: ((agentId: String, afterId: String?) -> Unit)? = null,
+) {
     LocalHomeRowObserver.current?.let { observe -> SideEffect { observe(row.agentId) } }
     val colors = HappyTheme.colors
     val haptics = LocalHapticFeedback.current
@@ -696,6 +718,8 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
     val marked = AgentHomeSpec.hasMark(row.kind)
     val title = row.title ?: stringResource(R.string.session_new_chat)
     val working = stringResource(R.string.agent_home_working)
+    val upLabel = stringResource(R.string.todo_move_up)
+    val downLabel = stringResource(R.string.todo_move_down)
     // The call's press of this row ([VoiceTouch]): its light in the card's shape, which clips it, and the ripple.
     val voice = rememberVoiceTouchSource()
     Row(
@@ -716,6 +740,15 @@ private fun ConversationRow(row: AgentFeedRow.Conversation, onOpen: (String) -> 
                 },
             ) { onOpen(row.agentId) }
             .then(if (row.working) Modifier.semantics { stateDescription = working } else Modifier)
+            // A screen reader moves the chat a place at a time, where a finger carries it (the Todos' Move up and Move down).
+            .then(
+                if (moves == null || onMove == null) Modifier else Modifier.semantics {
+                    customActions = buildList {
+                        if (moves.up) add(CustomAccessibilityAction(upLabel) { onMove(row.agentId, moves.upAfter); true })
+                        if (moves.down) add(CustomAccessibilityAction(downLabel) { onMove(row.agentId, moves.downAfter); true })
+                    }
+                },
+            )
             .padding(start = AgentHomeSpec.markInset + AgentHomeSpec.indent * row.depth, end = AgentHomeSpec.paddingEnd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1026,6 +1059,12 @@ fun AgentHomeList(
     onUnarchive: ((AgentFeedRow.Archived) -> Unit)? = null,
     /** A worktree workspace row's swipe asks to archive it; null offers no swipe. */
     onArchiveWorkspace: ((AgentFeedRow.Folder) -> Unit)? = null,
+    /**
+     * A project's chat carried to another place in its list ([HomeChatDrag]),
+     * or moved a place by a screen reader: after the chat named, or first.
+     * Null offers neither.
+     */
+    onReorder: ((AgentFeedRow.Conversation, afterId: String?) -> Unit)? = null,
 ) {
     val reduceMotion = rememberReduceMotion()
     // The call brings a conversation's row on screen here before it presses it ([VoiceTouch.rows]).
@@ -1039,18 +1078,44 @@ fun AgentHomeList(
         VoiceTouch.rows = reveal
         onDispose { if (VoiceTouch.rows === reveal) VoiceTouch.rows = null }
     }
+    val drag = rememberHomeChatDrag(state, items, reduceMotion, onReorder)
+    // A chat's long press holds its row to be carried, and its preview opens when the finger lets
+    // go without moving; at once where the row cannot be carried ([HomeChatDrag.hold]).
+    val preview by rememberUpdatedState(onHold)
+    val hold: ((AgentFeedRow.Conversation, Rect) -> Unit)? = if (onHold == null || onReorder == null) onHold else remember(drag) {
+        { row: AgentFeedRow.Conversation, source: Rect ->
+            val open = { preview?.invoke(row, source); Unit }
+            if (!drag.hold(row.agentId, open)) open()
+        }
+    }
+    // The list as it stands while a chat is carried, and until the feed lists the move.
+    val shown = drag.arrange(items)
+    // One callback for every row, so a row that moved nowhere composes nothing new.
+    val reorder by rememberUpdatedState(onReorder)
+    val move: ((String, String?) -> Unit)? = if (onReorder == null) null else remember {
+        { agentId: String, afterId: String? ->
+            currentItems.firstNotNullOfOrNull { ((it as? AgentHomeItem.Row)?.row as? AgentFeedRow.Conversation)?.takeIf { chat -> chat.agentId == agentId } }
+                ?.let { chat -> reorder?.invoke(chat, afterId) }
+            Unit
+        }
+    }
     LazyColumn(
         state = state,
-        modifier = modifier.fillMaxSize().background(HappyTheme.colors.surface).testTag(AgentHomeTags.LIST),
+        modifier = modifier.fillMaxSize().background(HappyTheme.colors.surface).testTag(AgentHomeTags.LIST)
+            .then(if (onReorder != null) drag.input() else Modifier),
         contentPadding = contentPadding,
+        // A held row keeps the list still; carried, it moves the list at its edges itself.
+        userScrollEnabled = !drag.holding,
     ) {
         header?.invoke(this)
         agentHomeRows(
-            items, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, onHold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines,
+            shown, reduceMotion, onOpen, onOpenArtifacts, onOpenSurface, hold, selected, onOpenFeed, onOpenPlugins, onOpenPipelines,
             pins = pins, messaging = messaging, onComposeIn = onComposeIn, onNewProject = onNewProject, onArchive = onArchive,
             onArchiveShown = onArchiveShown,
             onUnarchive = onUnarchive,
             onArchiveWorkspace = onArchiveWorkspace,
+            drag = drag.takeIf { onReorder != null },
+            onMove = move,
         )
         item(key = "bottom", contentType = "bottom") { bottom() }
     }
