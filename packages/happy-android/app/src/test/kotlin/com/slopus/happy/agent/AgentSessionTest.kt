@@ -2010,4 +2010,68 @@ class AgentSessionTest {
         // The computer's answers keep them there with nothing left to lay over them.
         assertEquals(listOf("c", "b", "a"), order())
     }
+    /**
+     * A project moved among the projects on home stands there at once with
+     * its chats, and the computer is asked to put it after the project now
+     * before it, naming the project's version (`If-Match`); a move that lost
+     * a race (`409`) is asked again against the newer version. Moves reach
+     * the computer in the order made, and its answers keep the projects there.
+     */
+    @Test
+    fun aMovedProjectStandsWhereItWasPutAndNamesTheVersionItMoves(): Unit = runBlocking {
+        agent.bootstrap = Wire.bootstrap(
+            projects = listOf(
+                Wire.project("p1", "one", listOf(Wire.agent("a1", workspaceId = "p1", title = "A1", orderKey = "1")), orderKey = "1"),
+                Wire.project("p2", "two", listOf(Wire.agent("a2", workspaceId = "p2", title = "A2", orderKey = "1")), orderKey = "2"),
+                Wire.project("p3", "three", listOf(Wire.agent("a3", workspaceId = "p3", title = "A3", orderKey = "1")), orderKey = "3"),
+            ),
+        )
+        val versions = java.util.concurrent.ConcurrentHashMap(mapOf("p1" to "v1", "p2" to "v1", "p3" to "v1"))
+        val moves = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, String>>()
+        var stale = true
+        val transport = { _: AgentConnectionCredentials ->
+            object : Transport by agent {
+                override suspend fun request(method: String, path: String, credential: String, body: ByteArray?, headers: Map<String, String>, category: RequestCategory): TransportResponse {
+                    agent.calls += "$method $path"
+                    val id = path.removePrefix("/v0/projects/").substringBefore('/')
+                    return when {
+                        method == "GET" && path.startsWith("/v0/projects/") ->
+                            TransportResponse(200, body = "{\"project\":{\"id\":\"$id\",\"version\":\"${versions.getValue(id)}\"}}".toByteArray())
+                        path.endsWith("/reorder") && path.startsWith("/v0/projects/") -> {
+                            val asked = Json.parseToJsonElement(body!!.decodeToString()).jsonObject
+                            moves += Triple(id, asked["afterId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }, headers["If-Match"].orEmpty())
+                            if (id == "p3" && stale) {
+                                // Someone else changed the project meanwhile.
+                                stale = false
+                                versions[id] = "v2"
+                                TransportResponse(409, body = "{\"error\":\"Stale.\",\"code\":\"conflict\"}".toByteArray())
+                            } else {
+                                val key = if (id == "p3") "0" else "25"
+                                TransportResponse(200, body = buildJsonObject {
+                                    put("project", Wire.project(id, id, emptyList(), orderKey = key, version = "v9"))
+                                }.toString().toByteArray())
+                            }
+                        }
+                        else -> agent.request(method, path, credential, body, headers)
+                    }
+                }
+            }
+        }
+        val session = sessions(transport = transport).session(id)!!
+        agent.frames.send(Wire.hello("c0"))
+        val order = { session.feed.value.rows.filterIsInstance<AgentFeedRow.Folder>().map { it.id } }
+        eventually(order) { it == listOf("p1", "p2", "p3") }
+
+        session.reorderProject("p3", null)
+        session.reorderProject("p1", "p2")
+        // Both stand at once, the second placed against the first, each project's chat with it.
+        eventually(order) { it == listOf("p3", "p2", "p1") }
+        assertEquals(listOf("a3", "a2", "a1"), session.feed.value.conversations.map { it.agentId })
+        eventually({ session.intents.pending.value }) { it.isEmpty() }
+        // p3 asked against v1, was told it lost, and asked again against v2; p1 followed against its own version.
+        assertEquals(listOf(Triple("p3", null, "v1"), Triple("p3", null, "v2"), Triple("p1", "p2", "v1")), moves.toList())
+        // The answers keep them there with nothing left to lay over them.
+        assertEquals(listOf("p3", "p2", "p1"), order())
+        assertEquals("0", session.catalog.value.projects.getValue("p3")["orderKey"]?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+    }
 }

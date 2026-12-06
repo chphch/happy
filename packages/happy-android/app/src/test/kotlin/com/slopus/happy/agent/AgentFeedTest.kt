@@ -269,6 +269,33 @@ class AgentFeedTest {
         assertEquals(listOf("c", "a", "b"), order(catalog = moved))
     }
 
+    /**
+     * A project moved here stands where it was put, with its chats, until the
+     * computer has moved it: replayed in the order the moves were made, and
+     * the computer's answer keeps it at its new key before its own update.
+     */
+    @Test
+    fun aProjectMovedHereStandsWhereItWasPutWithItsChatsAndTheComputersAnswerKeepsItThere() {
+        val kept = catalog(Wire.bootstrap(projects = listOf(
+            Wire.project("p1", "one", listOf(Wire.agent("a1", workspaceId = "p1", title = "A1", orderKey = "1")), orderKey = "1"),
+            Wire.project("p2", "two", listOf(Wire.agent("a2", workspaceId = "p2", title = "A2", orderKey = "1")), orderKey = "2"),
+            Wire.project("p3", "three", listOf(Wire.agent("a3", workspaceId = "p3", title = "A3", orderKey = "1")), orderKey = "3"),
+        )))
+        fun order(moves: List<IntentOverlay.ProjectMove> = emptyList(), catalog: AgentCatalog = kept): List<String> =
+            AgentFeed.derive(catalog, intents = IntentOverlay(projectMoves = moves)).rows
+                .filter { it is AgentFeedRow.Folder || it is AgentFeedRow.Conversation }.map { (it as? AgentFeedRow.Folder)?.id ?: (it as AgentFeedRow.Conversation).agentId }
+        assertEquals(listOf("p1", "a1", "p2", "a2", "p3", "a3"), order())
+        // Replayed in turn: p3 first, then p1 after p2; each with its chat.
+        assertEquals(listOf("p3", "a3", "p2", "a2", "p1", "a1"), order(listOf(IntentOverlay.ProjectMove("p3", null), IntentOverlay.ProjectMove("p1", "p2"))))
+        // The same move twice, and one whose anchor has gone, change nothing more.
+        assertEquals(listOf("p3", "a3", "p1", "a1", "p2", "a2"), order(listOf(IntentOverlay.ProjectMove("p3", null), IntentOverlay.ProjectMove("p3", null))))
+        assertEquals(listOf("p1", "a1", "p2", "a2", "p3", "a3"), order(listOf(IntentOverlay.ProjectMove("p3", "gone"))))
+        // The computer's answer: p3 at its new key, first before the project's own update, and an older answer changes nothing.
+        val moved = kept.withProjectMoved(Wire.project("p3", "three", emptyList(), orderKey = "0", version = "02"))
+        assertEquals(listOf("p3", "a3", "p1", "a1", "p2", "a2"), order(catalog = moved))
+        assertSame(moved, moved.withProjectMoved(Wire.project("p3", "three", emptyList(), orderKey = "9", version = "01")))
+    }
+
     @Test
     fun aChatArchivedHereStaysInTheArchiveAndOneBroughtBackGoesBackInItsOrder() {
         // The computer took the phone's archive: still known, archived since then, so the archive lists it.

@@ -487,8 +487,13 @@ fun LazyListScope.agentHomeRows(
     drag: HomeChatDrag? = null,
     /** A screen reader's Move up or Move down: the chat, after the chat named, or first; null offers neither. */
     onMove: ((agentId: String, afterId: String?) -> Unit)? = null,
+    /** A project row's long press holds it to be carried among the projects ([HomeChatDrag.holdProject]); null: it holds nothing. */
+    onHoldProject: ((AgentFeedRow.Folder) -> Unit)? = null,
+    /** A screen reader's Move up or Move down for a project: after the project named, or first; null offers neither. */
+    onMoveProject: ((projectId: String, afterId: String?) -> Unit)? = null,
 ) {
     val moves = if (onMove == null) emptyMap() else homeRowMoves(items)
+    val projectMoves = if (onMoveProject == null) emptyMap() else homeProjectMoves(items)
     items(items, key = { it.key }, contentType = { (it as? AgentHomeItem.Row)?.row?.let { row -> row::class } ?: (it as? AgentHomeItem.Header)?.row?.let { row -> row::class } ?: it::class }) { item ->
         val motion = if (reduceMotion) Modifier else Modifier.animateItem(
             fadeInSpec = tween(180),
@@ -528,6 +533,9 @@ fun LazyListScope.agentHomeRows(
                 onArchiveWorkspace = onArchiveWorkspace,
                 moves = (item.row as? AgentFeedRow.Conversation)?.let { moves[it.agentId] },
                 onMove = onMove,
+                projectMoves = (item.row as? AgentFeedRow.Folder)?.takeIf { it.depth == 0 }?.let { projectMoves[it.id] },
+                onMoveProject = onMoveProject,
+                onHoldProject = onHoldProject,
             )
             is AgentHomeItem.ArchiveToggle -> ArchiveToggle(
                 hidden = !item.shown,
@@ -566,6 +574,10 @@ internal fun AgentHomeCardRow(
     /** Where a screen reader's Move up and Move down put this chat ([homeRowMoves]); null offers neither. */
     moves: HomeRowMoves? = null,
     onMove: ((agentId: String, afterId: String?) -> Unit)? = null,
+    /** Where a screen reader's Move up and Move down put this project ([homeProjectMoves]); null offers neither. */
+    projectMoves: HomeRowMoves? = null,
+    onMoveProject: ((projectId: String, afterId: String?) -> Unit)? = null,
+    onHoldProject: ((AgentFeedRow.Folder) -> Unit)? = null,
 ) {
     // An archived chat's place is a line under its title.
     val detailed = item.row is AgentFeedRow.Archived
@@ -585,7 +597,7 @@ internal fun AgentHomeCardRow(
                 modifier = Modifier.fillMaxSize(),
             ) { ConversationRow(row, onOpen, onHold, moves = moves?.takeIf { onMove != null }, onMove = onMove) }
             // Swiped left, a worktree's workspace uncovers Archive workspace, which asks before it archives (AgentHome).
-            is AgentFeedRow.Folder -> if (row.archive == null) FolderRow(row, onComposeIn) else SwipeToArchive(
+            is AgentFeedRow.Folder -> if (row.archive == null) FolderRow(row, onComposeIn, onHoldProject, projectMoves?.takeIf { onMoveProject != null }, onMoveProject) else SwipeToArchive(
                 enabled = onArchiveWorkspace != null,
                 onArchive = { onArchiveWorkspace?.invoke(row) },
                 modifier = Modifier.fillMaxSize(),
@@ -899,15 +911,42 @@ private fun PlaceRow(name: String, mark: @Composable () -> Unit, onClick: () -> 
  * session in a new workspace of the project, as desktop's project "+".
  */
 @Composable
-private fun FolderRow(row: AgentFeedRow.Folder, onCompose: ((AgentFeedRow.Folder, newWorkspace: Boolean) -> Unit)? = null) {
+private fun FolderRow(
+    row: AgentFeedRow.Folder,
+    onCompose: ((AgentFeedRow.Folder, newWorkspace: Boolean) -> Unit)? = null,
+    /** The row's long press holds a project to be carried ([HomeChatDrag.holdProject]); null: it holds nothing. */
+    onHold: ((AgentFeedRow.Folder) -> Unit)? = null,
+    moves: HomeRowMoves? = null,
+    onMove: ((projectId: String, afterId: String?) -> Unit)? = null,
+) {
     val colors = HappyTheme.colors
     val mark = row.mark
     val composeLabel = onCompose?.let { stringResource(R.string.agent_home_new_session_in, row.name) }
+    val upLabel = stringResource(R.string.todo_move_up)
+    val downLabel = stringResource(R.string.todo_move_down)
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (onCompose != null) Modifier.combinedClickable(role = Role.Button, onClickLabel = composeLabel, onClick = { onCompose(row, false) }) else Modifier)
+            .then(
+                if (onCompose != null) {
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = composeLabel,
+                        onLongClick = onHold?.let { hold -> { hold(row) } },
+                        onClick = { onCompose(row, false) },
+                    )
+                } else Modifier,
+            )
             .semantics { heading() }
+            // A screen reader moves a project, with its group of rows, a place at a time, where a finger carries it.
+            .then(
+                if (moves == null || onMove == null) Modifier else Modifier.semantics {
+                    customActions = buildList {
+                        if (moves.up) add(CustomAccessibilityAction(upLabel) { onMove(row.id, moves.upAfter); true })
+                        if (moves.down) add(CustomAccessibilityAction(downLabel) { onMove(row.id, moves.downAfter); true })
+                    }
+                },
+            )
             .padding(start = AgentHomeSpec.markInset + AgentHomeSpec.indent * row.depth, end = AgentHomeSpec.paddingEnd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1065,6 +1104,12 @@ fun AgentHomeList(
      * Null offers neither.
      */
     onReorder: ((AgentFeedRow.Conversation, afterId: String?) -> Unit)? = null,
+    /**
+     * A project carried to another place among the projects with its group of
+     * rows ([HomeChatDrag]), or moved a place by a screen reader: after the
+     * project named, or first. Null offers neither.
+     */
+    onReorderProject: ((AgentFeedRow.Folder, afterId: String?) -> Unit)? = null,
 ) {
     val reduceMotion = rememberReduceMotion()
     // The call brings a conversation's row on screen here before it presses it ([VoiceTouch.rows]).
@@ -1078,7 +1123,7 @@ fun AgentHomeList(
         VoiceTouch.rows = reveal
         onDispose { if (VoiceTouch.rows === reveal) VoiceTouch.rows = null }
     }
-    val drag = rememberHomeChatDrag(state, items, reduceMotion, onReorder)
+    val drag = rememberHomeChatDrag(state, items, reduceMotion, onReorder, onReorderProject)
     // A chat's long press holds its row to be carried, and its preview opens when the finger lets
     // go without moving; at once where the row cannot be carried ([HomeChatDrag.hold]).
     val preview by rememberUpdatedState(onHold)
@@ -1099,10 +1144,19 @@ fun AgentHomeList(
             Unit
         }
     }
+    val reorderProject by rememberUpdatedState(onReorderProject)
+    val moveProject: ((String, String?) -> Unit)? = if (onReorderProject == null) null else remember {
+        { projectId: String, afterId: String? ->
+            currentItems.firstNotNullOfOrNull { ((it as? AgentHomeItem.Row)?.row as? AgentFeedRow.Folder)?.takeIf { folder -> folder.depth == 0 && folder.id == projectId } }
+                ?.let { project -> reorderProject?.invoke(project, afterId) }
+            Unit
+        }
+    }
+    val holdProject: ((AgentFeedRow.Folder) -> Unit)? = if (onReorderProject == null) null else remember(drag) { { folder: AgentFeedRow.Folder -> drag.holdProject(folder.id); Unit } }
     LazyColumn(
         state = state,
         modifier = modifier.fillMaxSize().background(HappyTheme.colors.surface).testTag(AgentHomeTags.LIST)
-            .then(if (onReorder != null) drag.input() else Modifier),
+            .then(if (onReorder != null || onReorderProject != null) drag.input() else Modifier),
         contentPadding = contentPadding,
         // A held row keeps the list still; carried, it moves the list at its edges itself.
         userScrollEnabled = !drag.holding,
@@ -1114,8 +1168,10 @@ fun AgentHomeList(
             onArchiveShown = onArchiveShown,
             onUnarchive = onUnarchive,
             onArchiveWorkspace = onArchiveWorkspace,
-            drag = drag.takeIf { onReorder != null },
+            drag = drag.takeIf { onReorder != null || onReorderProject != null },
             onMove = move,
+            onHoldProject = holdProject,
+            onMoveProject = moveProject,
         )
         item(key = "bottom", contentType = "bottom") { bottom() }
     }

@@ -333,6 +333,22 @@ data class AgentCatalog(
         )
     }
 
+    /**
+     * A project the computer moved among the projects, as it answered
+     * ([project], with its new `orderKey`): kept at that key until its own
+     * `project.updated` comes. An answer older than the copy held changes nothing.
+     */
+    fun withProjectMoved(project: JsonObject): AgentCatalog {
+        val id = project.string("id") ?: return this
+        val current = projects[id] ?: return this
+        val key = project["orderKey"] as? JsonPrimitive ?: return this
+        val have = current.string("version")
+        val version = project.string("version")
+        if (have != null && version != null && version < have) return this
+        val merged = JsonObject(current + ("orderKey" to key) + listOfNotNull(version?.let { "version" to JsonPrimitive(it) }))
+        return copy(projects = projects + (id to merged))
+    }
+
     /** A task or bot ([kind]) renamed here and taken: it wears [name] until the computer's event brings its own copy. */
     fun withName(kind: String, id: String, name: String): AgentCatalog {
         fun renamed(map: Map<String, JsonObject>) = map[id]?.let { map + (id to JsonObject(it + ("name" to JsonPrimitive(name)))) }

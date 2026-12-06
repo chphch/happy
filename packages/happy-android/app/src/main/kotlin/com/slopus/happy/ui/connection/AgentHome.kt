@@ -201,6 +201,14 @@ class AgentHomeActions(
      * offers no drag.
      */
     val onReorder: (suspend (AgentFeedRow.Conversation, afterId: String?) -> Unit)? = null,
+    /**
+     * Moves a project, with its group of rows, after another project or first
+     * when that is null ([com.slopus.happy.agent.AgentSession.reorderProject]),
+     * as the desktop's sidebar does: it stands there at once, on every device
+     * once the computer has it, and goes back if the computer refuses. Null
+     * offers no drag.
+     */
+    val onReorderProject: (suspend (AgentFeedRow.Folder, afterId: String?) -> Unit)? = null,
     /** Signs a team server in again, once its sign-in expired (edge SSO). */
     val onSignIn: () -> Unit = {},
     /** Opens new work with "+"'s sheet up, for its first message's picture. */
@@ -451,6 +459,9 @@ fun AgentHomeScreen(
     val reorder: ((AgentFeedRow.Conversation, String?) -> Unit)? = remember(actions.onReorder, scope) {
         actions.onReorder?.let { run -> { row: AgentFeedRow.Conversation, afterId: String? -> scope.launch { run(row, afterId) }; Unit } }
     }
+    val reorderProject: ((AgentFeedRow.Folder, String?) -> Unit)? = remember(actions.onReorderProject, scope) {
+        actions.onReorderProject?.let { run -> { row: AgentFeedRow.Folder, afterId: String? -> scope.launch { run(row, afterId) }; Unit } }
+    }
     val previewBlur = with(LocalDensity.current) { MessageLiftSpec.blur.toPx() }
     Box(Modifier.fillMaxSize()) {
         GlassBarLayout(
@@ -538,6 +549,7 @@ fun AgentHomeScreen(
                             onUnarchive = unarchive,
                             onArchiveWorkspace = actions.onArchiveWorkspace?.let { { folder: AgentFeedRow.Folder -> confirmingArchive = folder } },
                             onReorder = reorder,
+                            onReorderProject = reorderProject,
                             // The list starts under the glass bar and scrolls on beneath it.
                             contentPadding = PaddingValues(top = top),
                             // The notice is the list's first row (iOS ba0d7da0e): it comes and goes as a row does, the rows it
@@ -1162,6 +1174,8 @@ private fun SignedInAgentHome(
             onUnarchive = if (canCompose) { row -> row.taskId?.let { session.unarchiveTask(it) } ?: session.unarchive(row.agentId) } else null,
             // A chat moved in its project's list moves in every device's, as the desktop's tab strip does.
             onReorder = if (canCompose) { row, afterId -> row.workspaceId?.let { owner -> session.reorder(row.agentId, afterId, owner) } } else null,
+            // And a project, with its group, among the projects, as the desktop's sidebar does; Happy Cloud has none.
+            onReorderProject = if (canCompose && !session.client.cloud) { row, afterId -> session.reorderProject(row.id, afterId) } else null,
             onSignIn = { graph.agentConnections.accounts.value.firstOrNull { it.id == id }?.server?.let(onSignIn) },
             onVoice = voice.takeIf { canCompose },
             onOpenVaultItem = onOpenVaultItem,
