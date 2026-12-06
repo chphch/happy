@@ -76,9 +76,12 @@ class AgentDrawerTest {
     }
 
     @Test
-    fun homeWithTheDrawerIsTheBotsAndTasksAlone() {
+    fun homeWithTheDrawerIsTheBotsTasksAndProjects() {
         val keys = feed.withoutPlaces().rows.map { it.key }
-        assertEquals(listOf("section-bots", "agent-abs", "agent-ab1", "section-tasks", "agent-at1"), keys)
+        assertEquals(
+            listOf("section-bots", "agent-abs", "agent-ab1", "section-tasks", "agent-at1", "section-projects", "folder-p1", "agent-ap1"),
+            keys,
+        )
     }
 
     @Test

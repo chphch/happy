@@ -107,17 +107,18 @@ private fun AgentFeed.places(): List<AgentFeedRow> {
 }
 
 /**
- * Home on a phone with the drawer (Steve: "home is a list of bots/tasks
- * only", as on iOS): the bots and the tasks. Home's places are the
- * drawer's; the projects' conversations are the drawer's Sessions
- * ([projectSessions]) and search's.
+ * Home on a phone with the drawer: the bots, the tasks and the projects.
+ * Home's places are the drawer's. The projects stay, where iOS (Steve:
+ * "home is a list of bots/tasks only") leaves their conversations to the
+ * drawer's Sessions ([projectSessions]) and search, because their rows
+ * start sessions and workspaces, add projects and keep the archive.
  */
 fun AgentFeed.withoutPlaces(): AgentFeed {
     val out = ArrayList<AgentFeedRow>(rows.size)
     var section: AgentFeedSection? = null
     for (row in rows) {
         if (row is AgentFeedRow.Section) section = row.section
-        if (section == AgentFeedSection.Projects || section == AgentFeedSection.Places) continue
+        if (section == AgentFeedSection.Places) continue
         out += row
     }
     // A heading with nothing under it goes.
