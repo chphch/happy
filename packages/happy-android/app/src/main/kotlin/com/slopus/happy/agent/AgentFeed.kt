@@ -392,7 +392,9 @@ data class AgentFeed(
                 }
             }
             if (!catalog.projectsHidden) section(AgentFeedSection.Projects) {
-                catalog.projects.values.filter(::active).sortedWith(byOrderKey).forEach { project ->
+                // A project moved here stands where it was put until the computer has moved it.
+                val projectOrder = intents.projectMoves.fold(catalog.projects.values.filter(::active).sortedWith(byOrderKey)) { list, move -> placed(list, move.projectId, move.afterId) }
+                projectOrder.forEach { project ->
                     val id = project.string("id") ?: return@forEach
                     val projectAt = rows.size
                     rows += AgentFeedRow.Folder(
@@ -487,11 +489,14 @@ data class AgentFeed(
          * same move made twice changes nothing more; a move whose chat or
          * anchor the list no longer holds leaves it as it is.
          */
-        internal fun moved(series: List<JsonObject>, move: IntentOverlay.Move): List<JsonObject> {
-            val agent = series.firstOrNull { it.string("id") == move.agentId } ?: return series
-            val rest = series.filter { it !== agent }
-            val at = if (move.afterId == null) 0 else rest.indexOfFirst { it.string("id") == move.afterId }.takeIf { it >= 0 }?.plus(1) ?: return series
-            return rest.subList(0, at) + agent + rest.subList(at, rest.size)
+        internal fun moved(series: List<JsonObject>, move: IntentOverlay.Move): List<JsonObject> = placed(series, move.agentId, move.afterId)
+
+        /** [list] with the entry [id] after the entry [afterId], or first when it is null; as it is when either is not in it. */
+        internal fun placed(list: List<JsonObject>, id: String, afterId: String?): List<JsonObject> {
+            val moving = list.firstOrNull { it.string("id") == id } ?: return list
+            val rest = list.filter { it !== moving }
+            val at = if (afterId == null) 0 else rest.indexOfFirst { it.string("id") == afterId }.takeIf { it >= 0 }?.plus(1) ?: return list
+            return rest.subList(0, at) + moving + rest.subList(at, rest.size)
         }
 
         /** [next] with every row equal to one in [previous] kept as that instance, so Compose skips it. */

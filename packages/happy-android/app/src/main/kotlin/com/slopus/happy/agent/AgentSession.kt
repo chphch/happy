@@ -679,6 +679,15 @@ class AgentSession internal constructor(
         intents.enqueue(Intent.REORDER, agentId, buildJsonObject { put("kind", "agent"); put("owner", owner); put("afterId", afterId) })
 
     /**
+     * Moves a project after [afterId], or first when it is null, among the
+     * projects (desktop's sidebar): the one order every device shows. Its
+     * group of rows stands there at once and goes back only if the computer
+     * refuses.
+     */
+    suspend fun reorderProject(projectId: String, afterId: String?): Intent =
+        intents.enqueue(Intent.REORDER, projectId, buildJsonObject { put("kind", "project"); put("owner", Intent.PROJECTS); put("afterId", afterId) })
+
+    /**
      * Brings a project's archived chat back (desktop's restore): it leaves
      * home's archive for its project at once, and goes back only if the
      * computer refuses. An unarchive replaces an archive still on its way.
@@ -812,9 +821,13 @@ class AgentSession internal constructor(
                     // Each move names the chat it goes after and takes the moves made before it as
                     // done: the outbox sends none before them ([Intent.waitsFor]).
                     val afterId = (intent.value["afterId"] as? JsonPrimitive)?.contentOrNull
-                    val body = client.decode<JsonObject>("POST", "/v0/agents/$id/reorder", buildJsonObject { put("afterId", afterId); put("mutationId", intent.id) })
-                    // Where the computer put it, before the owner's event lists it again.
-                    (body["agent"] as? JsonObject)?.let { agent -> catalogLock.withLock { catalogState.update { it.withMoved(agent) } } }
+                    if (intent.of == "project") {
+                        reorderProjectAt(id, afterId, intent.id)
+                    } else {
+                        val body = client.decode<JsonObject>("POST", "/v0/agents/$id/reorder", buildJsonObject { put("afterId", afterId); put("mutationId", intent.id) })
+                        // Where the computer put it, before the owner's event lists it again.
+                        (body["agent"] as? JsonObject)?.let { agent -> catalogLock.withLock { catalogState.update { it.withMoved(agent) } } }
+                    }
                 }
                 else -> throw IntentRefusal("")
             }
@@ -870,6 +883,25 @@ class AgentSession internal constructor(
                 if (e.status != 409 || attempt == 1) throw e
             }
         }
+    }
+
+    /**
+     * A project's move names the version it moves (`If-Match`); one that lost
+     * a race reads the newer version and moves that. Where the computer put
+     * it stands before the project's own event lists it.
+     */
+    private suspend fun reorderProjectAt(projectId: String, afterId: String?, mutationId: String) {
+        val path = "/v0/projects/$projectId"
+        val body = buildJsonObject { put("afterId", afterId); put("mutationId", mutationId) }
+        val answer = (0..1).firstNotNullOf { attempt ->
+            try {
+                client.decode<JsonObject>("POST", "$path/reorder", body, headers = mapOf("If-Match" to versionOf(path, "project")))
+            } catch (e: AgentApiException) {
+                if (e.status != 409 || attempt == 1) throw e
+                null
+            }
+        }
+        (answer["project"] as? JsonObject)?.let { project -> catalogLock.withLock { catalogState.update { it.withProjectMoved(project) } } }
     }
 
     private suspend fun versionOf(path: String, key: String): String {
