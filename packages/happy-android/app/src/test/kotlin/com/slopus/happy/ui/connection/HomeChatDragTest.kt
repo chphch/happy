@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -306,7 +307,7 @@ class HomeChatDragTest {
         assertEquals(emptyList<Pair<String, String?>>(), moves)
         assertEquals(emptyList<String>(), holds)
         // A tap still starts a session in it.
-        p2.performTouchInput { click() }
+        p2.performClick()
         rule.runOnIdle { assertEquals(listOf("p2"), composed) }
     }
 

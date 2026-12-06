@@ -1981,7 +1981,7 @@ class AgentSessionTest {
                             TransportResponse(200, body = "{\"project\":{\"id\":\"$id\",\"version\":\"${versions.getValue(id)}\"}}".toByteArray())
                         path.endsWith("/reorder") && path.startsWith("/v0/projects/") -> {
                             val asked = Json.parseToJsonElement(body!!.decodeToString()).jsonObject
-                            moves += Triple(id, asked["afterId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }, headers["If-Match"].orEmpty())
+                            moves += Triple(id, asked["afterId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }, headers["If-Match"].orEmpty())
                             if (id == "p3" && stale) {
                                 // Someone else changed the project meanwhile.
                                 stale = false
