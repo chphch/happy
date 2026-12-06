@@ -82,9 +82,13 @@ data class Intent(
          * A project's chat moved in its list (desktop's tab strip): [value]
          * names the `owner` (its project's or worktree's workspace) and the
          * chat it goes after (`afterId`, null for first). Each move keeps a
-         * slot of its own ([slot]).
+         * slot of its own ([slot]). A project moved among the projects
+         * (`kind` project, `owner` [PROJECTS]) is one too.
          */
         const val REORDER = "reorder"
+
+        /** The `owner` of a project's move: the projects are one list, and a project's moves wait on each other's. */
+        const val PROJECTS = "@projects"
 
         /** Kinds that set one thing share a slot: an unarchive replaces an archive still waiting. */
         fun slotOf(kind: String): String = when (kind) {
@@ -392,9 +396,14 @@ data class IntentOverlay(
     val restored: Set<String> = emptySet(),
     /** Chats moved here, in the order they were moved, before the computer has moved them. */
     val moves: List<Move> = emptyList(),
+    /** Projects moved here, in the order they were moved, before the computer has moved them. */
+    val projectMoves: List<ProjectMove> = emptyList(),
 ) {
     /** [agentId] after [afterId], or first when it is null, in [owner]'s list of chats. */
     data class Move(val agentId: String, val afterId: String?, val owner: String)
+
+    /** [projectId] after [afterId], or first when it is null, among the projects. */
+    data class ProjectMove(val projectId: String, val afterId: String?)
 
     companion object {
         fun of(intents: List<Intent>): IntentOverlay {
@@ -404,16 +413,19 @@ data class IntentOverlay(
             val titles = HashMap<String, String>()
             val restored = HashSet<String>()
             val moves = ArrayList<Move>()
+            val projectMoves = ArrayList<ProjectMove>()
             for (intent in intents) when (intent.kind) {
                 Intent.READ -> read += intent.target
                 Intent.ARCHIVE, Intent.LEAVE, Intent.DELETE -> removed += intent.target
                 Intent.UNARCHIVE -> restored += intent.target
                 Intent.RENAME -> (intent.value["title"] as? JsonPrimitive)?.contentOrNull?.let { titles[intent.target] = it }
-                Intent.REORDER -> (intent.value["owner"] as? JsonPrimitive)?.contentOrNull?.let { owner ->
+                Intent.REORDER -> if (intent.of == "project") {
+                    projectMoves += ProjectMove(intent.target, (intent.value["afterId"] as? JsonPrimitive)?.contentOrNull)
+                } else (intent.value["owner"] as? JsonPrimitive)?.contentOrNull?.let { owner ->
                     moves += Move(intent.target, (intent.value["afterId"] as? JsonPrimitive)?.contentOrNull, owner)
                 }
             }
-            return IntentOverlay(read, removed, titles, restored, moves)
+            return IntentOverlay(read, removed, titles, restored, moves, projectMoves)
         }
     }
 }

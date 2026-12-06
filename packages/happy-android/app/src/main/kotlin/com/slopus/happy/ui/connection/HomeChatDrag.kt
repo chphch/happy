@@ -69,6 +69,70 @@ internal fun homeRowMoves(items: List<AgentHomeItem>): Map<String, HomeRowMoves>
     }
 }
 
+/** The list a project is carried in: the projects, as one list; the owner of a worktree's or project's chats is its ID. */
+private const val PROJECTS = com.slopus.happy.agent.Intent.PROJECTS
+
+/** [item]'s folder when it is a project's own row, which stands at the head of its group of rows. */
+private fun projectFolder(item: AgentHomeItem): AgentFeedRow.Folder? =
+    ((item as? AgentHomeItem.Row)?.row as? AgentFeedRow.Folder)?.takeIf { it.depth == 0 }
+
+/** The projects in [items], in the order they stand. */
+internal fun homeProjects(items: List<AgentHomeItem>): List<AgentFeedRow.Folder> = items.mapNotNull(::projectFolder)
+
+/** Each project's [HomeRowMoves] in [items], by project ID; none while it is the only project. */
+internal fun homeProjectMoves(items: List<AgentHomeItem>): Map<String, HomeRowMoves> = buildMap {
+    val projects = homeProjects(items)
+    if (projects.size < 2) return@buildMap
+    projects.forEachIndexed { index, project ->
+        put(project.id, HomeRowMoves(index > 0, projects.getOrNull(index - 2)?.id, index < projects.lastIndex, projects.getOrNull(index + 1)?.id))
+    }
+}
+
+/** The projects of [items] from where the first stands to where the last's group ends, each with its group of rows. */
+private class ProjectRun(val start: Int, val end: Int, val groups: LinkedHashMap<String, MutableList<AgentHomeItem>>)
+
+private fun projectRun(items: List<AgentHomeItem>): ProjectRun? {
+    val start = items.indexOfFirst { projectFolder(it) != null }
+    if (start < 0) return null
+    val groups = LinkedHashMap<String, MutableList<AgentHomeItem>>()
+    var end = start
+    while (end < items.size) {
+        val item = items[end]
+        val folder = projectFolder(item)
+        val inside = (item as? AgentHomeItem.Row)?.row.let { it is AgentFeedRow.Conversation || it is AgentFeedRow.Folder }
+        when {
+            folder != null -> groups[folder.id] = mutableListOf(item)
+            inside -> groups.values.last() += item
+            else -> break
+        }
+        end++
+    }
+    return ProjectRun(start, end, groups)
+}
+
+/**
+ * [items] with the projects in [order] (project IDs), each with its chats and
+ * workspaces; the group of [folded] left out but its own row while it is
+ * carried. The first row of the run keeps the card's head and the last its
+ * foot. [items] itself, unchanged, when there is nothing to arrange.
+ */
+internal fun arrangedProjectItems(items: List<AgentHomeItem>, order: List<String>?, folded: String?): List<AgentHomeItem> {
+    if (order == null) return items
+    val run = projectRun(items) ?: return items
+    val ordered = order.mapNotNull { run.groups[it] } + run.groups.filterKeys { it !in order }.values
+    val rows = ordered.flatMap { group -> if (folded != null && projectFolder(group.first())?.id == folded) group.take(1) else group }
+    if (rows.map { it.key } == items.subList(run.start, run.end).map { it.key }) return items
+    val head = (items[run.start] as? AgentHomeItem.Row)?.first == true
+    val foot = (items[run.end - 1] as? AgentHomeItem.Row)?.last == true
+    val placed = rows.mapIndexed { index, item ->
+        val row = item as? AgentHomeItem.Row ?: return@mapIndexed item
+        val first = head && index == 0
+        val last = foot && index == rows.lastIndex
+        if (row.first == first && row.last == last) row else row.copy(first = first, last = last)
+    }
+    return items.subList(0, run.start) + placed + items.subList(run.end, items.size)
+}
+
 /**
  * [items] with [owner]'s chats in [order] (agent IDs), each with the subtask
  * rows listed under it; those of [folded] left out while it is carried, as
@@ -114,7 +178,9 @@ internal fun arrangedHomeItems(items: List<AgentHomeItem>, owner: String?, order
  * finger past its peers, the chats of the same project or worktree, the
  * list scrolling at its edges; letting go without moving opens the chat's
  * preview instead, so carrying a chat never shows it (@user 2026-11-27).
- * Its subtasks fold away while it is carried. Letting go asks for the move
+ * Its subtasks fold away while it is carried. A project's own row is carried
+ * the same way ([holdProject]) among the projects, with its chats and
+ * workspaces: the group folds into its row while it is carried. Letting go asks for the move
  * ([onReorder]: after the chat now before it, or first), and the list keeps
  * the new order until the feed lists it so.
  *
@@ -162,6 +228,7 @@ class HomeChatDrag internal constructor(
         private set
     var items: List<AgentHomeItem> = emptyList()
     var onReorder: ((AgentFeedRow.Conversation, String?) -> Unit)? = null
+    var onReorderProject: ((AgentFeedRow.Folder, String?) -> Unit)? = null
     var reduced = false
     var dragging by mutableStateOf(false)
         private set
@@ -176,12 +243,17 @@ class HomeChatDrag internal constructor(
     val holding: Boolean get() = armed != null || dragging
 
     /** [items] as the list shows them now ([arrangedHomeItems]). */
-    fun arrange(items: List<AgentHomeItem>): List<AgentHomeItem> = arrangedHomeItems(items, owner, order, carried)
+    fun arrange(items: List<AgentHomeItem>): List<AgentHomeItem> =
+        if (owner == PROJECTS) arrangedProjectItems(items, order, carried) else arrangedHomeItems(items, owner, order, carried)
 
     /** Whether [key]'s row is in hand or being set down, and so drawn apart from its place ([row]). */
     fun holds(key: String): Boolean = elevated == key
 
-    private fun peers(owner: String): List<String> = homePeers(items, owner).map { it.agentId }
+    private fun peers(owner: String): List<String> =
+        if (owner == PROJECTS) homeProjects(items).map { it.id } else homePeers(items, owner).map { it.agentId }
+
+    /** The key of the row that stands for [id] in [owner]'s list: a project's own row, or a chat's. */
+    private fun slot(owner: String, id: String?): String = if (owner == PROJECTS) "folder-$id" else "agent-$id"
 
     /**
      * [agentId]'s row is held by its own long press ([AgentHomeList]'s onHold)
@@ -202,6 +274,23 @@ class HomeChatDrag internal constructor(
         armed = Held(chat.key, chat.agentId, owner, item.offset.toFloat(), item.size)
         moved = Offset.Zero
         this.preview = preview
+        return true
+    }
+
+    /**
+     * [projectId]'s row is held by its own long press and readied to be
+     * carried, with its group of rows. Letting go where it was opens nothing,
+     * as a project's long press does nothing else. False when it cannot be
+     * carried: no finger on the list (a screen reader's long press, whose
+     * Move up and Move down move a project), or no other project to go among.
+     */
+    fun holdProject(projectId: String): Boolean {
+        if (!pressed || onReorderProject == null || homeProjects(items).size < 2) return false
+        val key = slot(PROJECTS, projectId)
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return false
+        armed = Held(key, projectId, PROJECTS, item.offset.toFloat(), item.size)
+        moved = Offset.Zero
+        preview = null
         return true
     }
 
@@ -241,12 +330,34 @@ class HomeChatDrag internal constructor(
         val held = held ?: return
         val current = order ?: return
         val center = held.top + held.offset + held.height / 2f
+        if (held.owner == PROJECTS) return placeProject(held, current, center)
         val keys = current.associateBy { "agent-$it" }
         val slot = list.layoutInfo.visibleItemsInfo.filter { it.key in keys }.minByOrNull { abs(it.offset + it.size / 2f - center) }?.key ?: return
         val from = current.indexOf(held.agentId)
         val to = current.indexOf(keys[slot])
         if (from < 0 || to < 0 || from == to) return
         order = current.toMutableList().apply { add(to, removeAt(from)) }
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    /**
+     * The carried project goes where the finger has passed the middle of the
+     * other projects' groups, each as tall as its rows: its own row stands
+     * alone, so the place does not change as it moves among them. A group
+     * off screen is above the finger when one on screen follows it.
+     */
+    private fun placeProject(held: Held, current: List<String>, center: Float) {
+        val groups = projectRun(items)?.groups ?: return
+        val visible = list.layoutInfo.visibleItemsInfo.associateBy { it.key }
+        val others = current.filter { it != held.agentId }
+        val middles = others.map { id ->
+            val rows = groups[id].orEmpty().mapNotNull { visible[it.key] }
+            if (rows.isEmpty()) null else (rows.minOf { it.offset } + rows.maxOf { it.offset + it.size }) / 2f
+        }
+        val to = others.indices.count { i -> middles[i]?.let { it < center } ?: middles.drop(i + 1).any { it != null } }
+        val next = others.toMutableList().apply { add(to, held.agentId) }
+        if (next == current) return
+        order = next
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 
@@ -261,7 +372,7 @@ class HomeChatDrag internal constructor(
         val end = viewport.viewportEndOffset
         // Only toward a place in the chat's own list not yet shown whole: past its list the
         // list would scroll the chat's slot away, and the row in hand would go with it.
-        fun shown(agentId: String?) = viewport.visibleItemsInfo.firstOrNull { it.key == "agent-$agentId" }
+        fun shown(agentId: String?) = viewport.visibleItemsInfo.firstOrNull { it.key == slot(held.owner, agentId) }
             ?.let { it.offset >= top && it.offset + it.size <= end } == true
         return when {
             center < top + edge && !shown(order.firstOrNull()) -> -((top + edge - center) / edge).coerceIn(0f, 1f)
@@ -291,6 +402,7 @@ class HomeChatDrag internal constructor(
         val placed = order?.filter { it in listed }
         val final = placed.takeIf { !cancelled && it != before.filter { id -> id in listed } }
         val chat = items.firstNotNullOfOrNull { movableChat(it)?.takeIf { chat -> chat.agentId == held.agentId } }
+        val project = homeProjects(items).firstOrNull { it.id == held.agentId }
         this.held = null
         carried = null
         dragging = false
@@ -305,7 +417,9 @@ class HomeChatDrag internal constructor(
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         dropJob = scope.launch {
             drop.snapTo(offset)
-            if (final != null && chat != null) onReorder?.invoke(chat, final.getOrNull(final.indexOf(held.agentId) - 1))
+            val after = final?.getOrNull(final.indexOf(held.agentId) - 1)
+            if (final != null && held.owner == PROJECTS) project?.let { onReorderProject?.invoke(it, after) }
+            else if (final != null && chat != null) onReorder?.invoke(chat, after)
             launch { lift.animateTo(1f, tween(if (reduced) 0 else 250, easing = CubicBezierEasing(0f, 0f, .58f, 1f))) }
             drop.animateTo(0f, tween(if (reduced) 0 else 250, easing = CubicBezierEasing(0f, 0f, .58f, 1f)))
             dropping = null
@@ -399,6 +513,7 @@ internal fun rememberHomeChatDrag(
     items: List<AgentHomeItem>,
     reduced: Boolean,
     onReorder: ((AgentFeedRow.Conversation, String?) -> Unit)?,
+    onReorderProject: ((AgentFeedRow.Folder, String?) -> Unit)? = null,
 ): HomeChatDrag {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -406,6 +521,7 @@ internal fun rememberHomeChatDrag(
     val drag = remember(list, scope, view, density) { HomeChatDrag(list, scope, view, density) }
     drag.items = items
     drag.onReorder = onReorder
+    drag.onReorderProject = onReorderProject
     drag.reduced = reduced
     LaunchedEffect(items) { drag.acknowledge() }
     LaunchedEffect(drag.scrolling) {

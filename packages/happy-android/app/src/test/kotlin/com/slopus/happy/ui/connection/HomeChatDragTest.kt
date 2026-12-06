@@ -35,7 +35,8 @@ import org.robolectric.annotation.GraphicsMode
  * letting go asks for the move after the chat now above it; a hold let go
  * without moving opens the chat's preview instead. A chat's own list is its
  * only place, its subtasks go with it, and a screen reader moves it a place at
- * a time.
+ * a time. A project's own row is carried the same way among the projects,
+ * with its chats and workspaces.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = PHONE)
@@ -207,5 +208,123 @@ class HomeChatDragTest {
         actions.first { it.label == "Move up" }.action()
         actions.first { it.label == "Move down" }.action()
         rule.runOnIdle { assertEquals(listOf("b" to null, "b" to "c"), moves) }
+    }
+    /** The projects' card as the feed lists it: its head on the first project's row, its foot on the last row. */
+    private fun projects(vararg rows: AgentFeedRow): List<AgentHomeItem> = card(*rows)
+
+    @Test fun `the projects take the order given, each with its chats and workspaces, and the card keeps its head and foot`() {
+        val items = projects(
+            folder("p1"), chat("a"), folder("w1", depth = 1), chat("w", owner = "w1", depth = 2),
+            folder("p2"), chat("b", owner = "p2"),
+            folder("p3"), chat("c", owner = "p3"), chat("c1", owner = "p3", depth = 2, parentId = "c"),
+        )
+        val arranged = arrangedProjectItems(items, listOf("p3", "p1", "p2"), folded = null)
+        assertEquals(listOf("p3", "c", "c1", "p1", "a", "w1", "w", "p2", "b"), ids(arranged))
+        // Only the first row has the card's head, only the last its foot.
+        assertEquals(listOf(true) + List(8) { false }, arranged.map { (it as AgentHomeItem.Row).first })
+        assertEquals(List(8) { false } + listOf(true), arranged.map { (it as AgentHomeItem.Row).last })
+        // Carried, a project's group folds into its row.
+        assertEquals(listOf("p2", "b", "p3", "p1", "a", "w1", "w"), ids(arrangedProjectItems(items, listOf("p2", "p3", "p1"), folded = "p3")))
+        // Nothing to arrange: the list itself, so no row composes again.
+        assertSame(items, arrangedProjectItems(items, listOf("p1", "p2", "p3"), folded = null))
+        assertSame(items, arrangedProjectItems(items, null, folded = null))
+        // What follows the projects stays after them.
+        val withNew = items + AgentHomeItem.Row(AgentFeedRow.NewProject, first = false, last = true)
+        assertEquals(listOf("p2", "b", "p1", "a", "w1", "w", "p3", "c", "c1", "project"), ids(arrangedProjectItems(withNew, listOf("p2", "p1", "p3"), folded = null)))
+    }
+
+    @Test fun `a screen reader's moves put a project a place at a time among the projects`() {
+        val moves = homeProjectMoves(projects(folder("p1"), chat("a"), folder("w1", depth = 1), folder("p2"), folder("p3"), chat("c", owner = "p3")))
+        assertEquals(HomeRowMoves(up = false, upAfter = null, down = true, downAfter = "p2"), moves["p1"])
+        assertEquals(HomeRowMoves(up = true, upAfter = null, down = true, downAfter = "p3"), moves["p2"])
+        assertEquals(HomeRowMoves(up = true, upAfter = "p1", down = false, downAfter = null), moves["p3"])
+        assertEquals(emptyMap<String, HomeRowMoves>(), homeProjectMoves(projects(folder("p1"), chat("a"))))
+    }
+
+    @Test fun `a held project is carried as the finger moves, with no preview, and goes after the project now above it`() {
+        val moves = mutableListOf<Pair<String, String?>>()
+        val holds = mutableListOf<String>()
+        val items = projects(folder("p1"), chat("a"), folder("p2"), chat("b", owner = "p2"), folder("p3"), chat("c", owner = "p3"))
+        rule.setHappyContent {
+            AgentHomeList(
+                items, rememberLazyListState(), onOpen = {}, contentPadding = PaddingValues(top = 56.dp),
+                onHold = { row, _ -> holds += row.agentId }, onComposeIn = { _, _ -> },
+                onReorderProject = { project, afterId -> moves += project.id to afterId },
+            )
+        }
+        val p3 = rule.node(AgentHomeTags.row("folder-p3"))
+        p3.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        // Held, with the finger still down: nothing opens.
+        rule.runOnIdle { assertEquals(emptyList<String>(), holds) }
+        // Carried past the middle of the second project's group, short of the first's.
+        p3.performTouchInput { moveBy(Offset(0f, -height * 2.2f)) }
+        rule.waitForIdle()
+        p3.performTouchInput { up() }
+        rule.waitUntil(5_000) { moves.isNotEmpty() }
+        rule.runOnIdle {
+            assertEquals(listOf("p3" to "p1"), moves)
+            assertEquals(emptyList<String>(), holds)
+        }
+    }
+
+    @Test fun `a project carried above the first goes first`() {
+        val moves = mutableListOf<Pair<String, String?>>()
+        val items = projects(folder("p1"), chat("a"), folder("p2"), chat("b", owner = "p2"), folder("p3"), chat("c", owner = "p3"))
+        rule.setHappyContent {
+            AgentHomeList(
+                items, rememberLazyListState(), onOpen = {}, contentPadding = PaddingValues(), onComposeIn = { _, _ -> },
+                onReorderProject = { project, afterId -> moves += project.id to afterId },
+            )
+        }
+        val p3 = rule.node(AgentHomeTags.row("folder-p3"))
+        p3.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        p3.performTouchInput { moveBy(Offset(0f, -height * 5f)) }
+        rule.waitForIdle()
+        p3.performTouchInput { up() }
+        rule.waitUntil(5_000) { moves.isNotEmpty() }
+        assertEquals(listOf("p3" to null), moves)
+    }
+
+    @Test fun `a project held and let go without moving asks for nothing, and a project alone cannot be held`() {
+        val moves = mutableListOf<Pair<String, String?>>()
+        val holds = mutableListOf<String>()
+        val composed = mutableListOf<String>()
+        rule.setHappyContent {
+            AgentHomeList(
+                projects(folder("p1"), chat("a"), folder("p2"), chat("b", owner = "p2")), rememberLazyListState(), onOpen = {}, contentPadding = PaddingValues(),
+                onHold = { row, _ -> holds += row.agentId }, onComposeIn = { folder, _ -> composed += folder.id },
+                onReorderProject = { project, afterId -> moves += project.id to afterId },
+            )
+        }
+        val p2 = rule.node(AgentHomeTags.row("folder-p2"))
+        p2.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        p2.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(emptyList<Pair<String, String?>>(), moves)
+        assertEquals(emptyList<String>(), holds)
+        // A tap still starts a session in it.
+        p2.performTouchInput { click() }
+        rule.runOnIdle { assertEquals(listOf("p2"), composed) }
+    }
+
+    @Test fun `a screen reader moves a project a place at a time`() {
+        val moves = mutableListOf<Pair<String, String?>>()
+        rule.setHappyContent {
+            AgentHomeList(
+                projects(folder("p1"), chat("a"), folder("p2"), chat("b", owner = "p2"), folder("p3"), chat("c", owner = "p3")), rememberLazyListState(), onOpen = {}, contentPadding = PaddingValues(),
+                onComposeIn = { _, _ -> },
+                onReorderProject = { project, afterId -> moves += project.id to afterId },
+            )
+        }
+        val actions = rule.onNodeWithText("p2").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        actions.first { it.label == "Move up" }.action()
+        actions.first { it.label == "Move down" }.action()
+        rule.runOnIdle { assertEquals(listOf("p2" to null, "p2" to "p3"), moves) }
+        // The first project cannot move up, the last cannot move down.
+        assertEquals(listOf("Move down"), rule.onNodeWithText("p1").fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label })
+        assertEquals(listOf("Move up"), rule.onNodeWithText("p3").fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label })
     }
 }
